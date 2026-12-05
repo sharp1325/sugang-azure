@@ -1,0 +1,147 @@
+﻿package kr.ac.skuniv.sugang.service;
+
+import jakarta.annotation.PostConstruct;
+import kr.ac.skuniv.sugang.domain.Course;
+import kr.ac.skuniv.sugang.domain.Enrollment;
+import kr.ac.skuniv.sugang.repository.CourseRepository;
+import kr.ac.skuniv.sugang.repository.EnrollmentRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.util.*;
+
+@Service
+@RequiredArgsConstructor
+public class SugangService {
+
+    private final StringRedisTemplate redisTemplate;
+    private final CourseRepository courseRepository;
+    private final EnrollmentRepository enrollmentRepository;
+
+    private static final String WAITING_KEY = "sugang:queue:waiting";
+    private static final String ACTIVE_KEY = "sugang:queue:active";
+
+    private static final String APPLY_LUA =
+            "if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 1 then return -1 end " +
+            "if redis.call('SISMEMBER', KEYS[3], ARGV[2]) == 1 then return -2 end " +
+            "local stock = tonumber(redis.call('GET', KEYS[2])) " +
+            "if (not stock) or stock <= 0 then return 0 end " +
+            "redis.call('DECR', KEYS[2]) " +
+            "redis.call('SADD', KEYS[1], ARGV[1]) " +
+            "redis.call('SADD', KEYS[3], ARGV[2]) " +
+            "redis.call('HSET', KEYS[4], ARGV[3], ARGV[4]) " +
+            "return 1";
+
+    @PostConstruct
+    public void initSampleCourses() {
+        if (courseRepository.count() == 0) {
+            List<Course> samples = List.of(
+                    Course.builder().code("CS301").name("운영체제").professor("김교수").timeSlot("MON_1_2").maxCapacity(30).build(),
+                    Course.builder().code("CS302").name("클라우드컴퓨팅").professor("이교수").timeSlot("MON_1_2").maxCapacity(25).build(),
+                    Course.builder().code("CS303").name("알고리즘").professor("박교수").timeSlot("TUE_3_4").maxCapacity(30).build(),
+                    Course.builder().code("CS304").name("데이터베이스").professor("최교수").timeSlot("WED_5_6").maxCapacity(20).build()
+            );
+            courseRepository.saveAll(samples);
+        }
+        for (Course c : courseRepository.findAll()) {
+            redisTemplate.opsForValue().setIfAbsent("course:" + c.getId() + ":stock", String.valueOf(c.getMaxCapacity()));
+        }
+    }
+
+    public Map<String, Object> checkQueue(String studentId) {
+        if (Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(ACTIVE_KEY, studentId))) {
+            return Map.of("status", "ACTIVE", "rank", 0);
+        }
+        redisTemplate.opsForZSet().addIfAbsent(WAITING_KEY, studentId, System.currentTimeMillis());
+        Long rank = redisTemplate.opsForZSet().rank(WAITING_KEY, studentId);
+        return Map.of("status", "WAITING", "rank", rank != null ? rank + 1 : 1);
+    }
+
+    @Scheduled(fixedDelay = 1000)
+    public void popQueue() {
+        Set<String> users = redisTemplate.opsForZSet().range(WAITING_KEY, 0, 49);
+        if (users != null && !users.isEmpty()) {
+            for (String u : users) {
+                redisTemplate.opsForZSet().remove(WAITING_KEY, u);
+                redisTemplate.opsForSet().add(ACTIVE_KEY, u);
+            }
+        }
+    }
+
+    public List> getAllCourses() {
+        List> result = new ArrayList<>();
+        for (Course c : courseRepository.findAll()) {
+            String stockStr = redisTemplate.opsForValue().get("course:" + c.getId() + ":stock");
+            int remain = stockStr != null ? Integer.parseInt(stockStr) : c.getMaxCapacity();
+            Map<String, Object> item = new HashMap<>();
+            item.put("id", c.getId());
+            item.put("code", c.getCode());
+            item.put("name", c.getName());
+            item.put("professor", c.getProfessor());
+            item.put("timeSlot", c.getTimeSlot());
+            item.put("maxCapacity", c.getMaxCapacity());
+            item.put("remain", remain);
+            result.add(item);
+        }
+        return result;
+    }
+
+    public String apply(String studentId, Long courseId) {
+        Course course = courseRepository.findById(courseId).orElseThrow();
+        String info = course.getName() + " (" + course.getTimeSlot() + ")";
+        List<String> keys = Arrays.asList(
+                "course:" + courseId + ":students",
+                "course:" + courseId + ":stock",
+                "student:" + studentId + ":timeslots",
+                "student:" + studentId + ":timetable"
+        );
+        Long res = redisTemplate.execute(new DefaultRedisScript<>(APPLY_LUA, Long.class),
+                keys, studentId, course.getTimeSlot(), String.valueOf(courseId), info);
+
+        if (res != null && res == 1L) {
+            enrollmentRepository.save(Enrollment.builder()
+                    .studentId(studentId).courseId(courseId).courseName(course.getName())
+                    .timeSlot(course.getTimeSlot()).appliedAt(LocalDateTime.now()).build());
+            return "SUCCESS";
+        }
+        if (res == null) return "ERROR";
+        return switch (res.intValue()) {
+            case 0 -> "FULL";
+            case -1 -> "ALREADY_APPLIED";
+            case -2 -> "TIME_CONFLICT";
+            default -> "ERROR";
+        };
+    }
+
+    public void cancel(String studentId, Long courseId) {
+        Course course = courseRepository.findById(courseId).orElseThrow();
+        Long removed = redisTemplate.opsForSet().remove("course:" + courseId + ":students", studentId);
+        if (removed != null && removed > 0) {
+            redisTemplate.opsForValue().increment("course:" + courseId + ":stock");
+            redisTemplate.opsForSet().remove("student:" + studentId + ":timeslots", course.getTimeSlot());
+            redisTemplate.opsForHash().delete("student:" + studentId + ":timetable", String.valueOf(courseId));
+            enrollmentRepository.deleteByStudentIdAndCourseId(studentId, courseId);
+        }
+    }
+
+    public Map<Object, Object> getTimetable(String studentId) {
+        return redisTemplate.opsForHash().entries("student:" + studentId + ":timetable");
+    }
+
+    public void resetCourseStock(Long courseId, int capacity) {
+        Set<String> students = redisTemplate.opsForSet().members("course:" + courseId + ":students");
+        if (students != null) {
+            for (String s : students) {
+                redisTemplate.delete("student:" + s + ":timeslots");
+                redisTemplate.delete("student:" + s + ":timetable");
+            }
+        }
+        redisTemplate.delete("course:" + courseId + ":students");
+        redisTemplate.opsForValue().set("course:" + courseId + ":stock", String.valueOf(capacity));
+        enrollmentRepository.deleteAll();
+    }
+}

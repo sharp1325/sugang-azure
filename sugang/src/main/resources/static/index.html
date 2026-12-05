@@ -1,0 +1,101 @@
+﻿<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>서경대 고가용성 수강신청 시스템</title>
+    <style>
+        body { font-family: 'Malgun Gothic', sans-serif; background: #121212; color: #e0e0e0; max-width: 900px; margin: 30px auto; padding: 20px; }
+        .card { background: #1e1e1e; border: 1px solid #333; border-radius: 8px; padding: 20px; margin-bottom: 20px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { border: 1px solid #333; padding: 10px; text-align: center; }
+        th { background: #2a2a2a; }
+        button { padding: 6px 14px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; }
+        .btn-apply { background: #3b82f6; color: white; }
+        .btn-cancel { background: #ef4444; color: white; }
+        input { padding: 7px; background: #2a2a2a; border: 1px solid #444; color: white; border-radius: 4px; }
+        #queueBox { color: #fbbf24; font-weight: bold; margin-top: 10px; }
+    </style>
+</head>
+<body>
+    <h2>대학교 실시간 수강신청 시스템 (Azure Redis + MySQL)</h2>
+    <div class="card">
+        학번 입력: <input type="text" id="studentId" value="2022305062">
+        <button class="btn-apply" onclick="enterQueue()">대기열 진입</button>
+        <div id="queueBox">대기열 상태: 미진입</div>
+    </div>
+
+    <div class="card">
+        <h3>개설 과목 목록 (실시간 잔여 정원)</h3>
+        <table>
+            <thead><tr><th>과목코드</th><th>과목명</th><th>교수</th><th>강의시간</th><th>잔여/정원</th><th>신청</th></tr></thead>
+            <tbody id="courseBody"></tbody>
+        </table>
+    </div>
+
+    <div class="card">
+        <h3>내 실시간 시간표 (Redis 캐시)</h3>
+        <ul id="timetableList"></ul>
+    </div>
+
+    <script>
+        let queueTimer = null;
+
+        async function enterQueue() {
+            const sid = document.getElementById('studentId').value;
+            if (queueTimer) clearInterval(queueTimer);
+            queueTimer = setInterval(async () => {
+                const res = await fetch('/api/queue/' + sid);
+                const data = await res.json();
+                if (data.status === 'ACTIVE') {
+                    document.getElementById('queueBox').innerText = '대기열 상태: 입장 완료 (신청 가능)';
+                    clearInterval(queueTimer);
+                    loadCourses();
+                    loadTimetable();
+                } else {
+                    document.getElementById('queueBox').innerText = '대기열 순번: ' + data.rank + '번째 대기 중...';
+                }
+            }, 1000);
+        }
+
+        async function loadCourses() {
+            const res = await fetch('/api/courses');
+            const list = await res.json();
+            const tbody = document.getElementById('courseBody');
+            tbody.innerHTML = list.map(c => 
+                '<tr><td>' + c.code + '</td><td>' + c.name + '</td><td>' + c.professor + '</td><td>' + c.timeSlot + '</td>' +
+                '<td><b>' + c.remain + '</b> / ' + c.maxCapacity + '</td>' +
+                '<td><button class="btn-apply" onclick="applyCourse(' + c.id + ')">신청</button></td></tr>'
+            ).join('');
+        }
+
+        async function applyCourse(courseId) {
+            const sid = document.getElementById('studentId').value;
+            const res = await fetch('/api/apply?studentId=' + sid + '&courseId=' + courseId, { method: 'POST' });
+            const data = await res.json();
+            alert('신청 결과: ' + data.result);
+            loadCourses();
+            loadTimetable();
+        }
+
+        async function cancelCourse(courseId) {
+            const sid = document.getElementById('studentId').value;
+            await fetch('/api/cancel?studentId=' + sid + '&courseId=' + courseId, { method: 'POST' });
+            loadCourses();
+            loadTimetable();
+        }
+
+        async function loadTimetable() {
+            const sid = document.getElementById('studentId').value;
+            const res = await fetch('/api/timetable/' + sid);
+            const map = await res.json();
+            const ul = document.getElementById('timetableList');
+            ul.innerHTML = Object.entries(map).map(([cid, info]) =>
+                '<li>' + info + ' <button class="btn-cancel" onclick="cancelCourse(' + cid + ')">취소</button></li>'
+            ).join('');
+        }
+
+        loadCourses();
+        loadTimetable();
+    </script>
+</body>
+</html>
