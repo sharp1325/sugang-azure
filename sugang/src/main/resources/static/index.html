@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ko">
 <head>
     <meta charset="UTF-8">
@@ -14,6 +14,7 @@
         .btn-cancel { background: #ef4444; color: white; }
         input { padding: 7px; background: #2a2a2a; border: 1px solid #444; color: white; border-radius: 4px; }
         #queueBox { color: #fbbf24; font-weight: bold; margin-top: 10px; }
+        #creditBox { color: #34d399; font-weight: bold; margin-bottom: 10px; }
     </style>
 </head>
 <body>
@@ -27,13 +28,14 @@
     <div class="card">
         <h3>개설 과목 목록 (실시간 잔여 정원)</h3>
         <table>
-            <thead><tr><th>과목코드</th><th>과목명</th><th>교수</th><th>강의시간</th><th>잔여/정원</th><th>신청</th></tr></thead>
+            <thead><tr><th>과목코드</th><th>과목명</th><th>교수</th><th>강의시간</th><th>학점</th><th>잔여/정원</th><th>신청</th></tr></thead>
             <tbody id="courseBody"></tbody>
         </table>
     </div>
 
     <div class="card">
         <h3>내 실시간 시간표 (Redis 캐시)</h3>
+        <div id="creditBox">현재 신청 학점: 0 / 20학점</div>
         <ul id="timetableList"></ul>
     </div>
 
@@ -63,6 +65,7 @@
             const tbody = document.getElementById('courseBody');
             tbody.innerHTML = list.map(c => 
                 '<tr><td>' + c.code + '</td><td>' + c.name + '</td><td>' + c.professor + '</td><td>' + c.timeSlot + '</td>' +
+                '<td>' + c.credit + '학점</td>' +
                 '<td><b>' + c.remain + '</b> / ' + c.maxCapacity + '</td>' +
                 '<td><button class="btn-apply" onclick="applyCourse(' + c.id + ')">신청</button></td></tr>'
             ).join('');
@@ -89,9 +92,15 @@
             const res = await fetch('/api/timetable/' + sid);
             const map = await res.json();
             const ul = document.getElementById('timetableList');
-            ul.innerHTML = Object.entries(map).map(([cid, info]) =>
-                '<li>' + info + ' <button class="btn-cancel" onclick="cancelCourse(' + cid + ')">취소</button></li>'
-            ).join('');
+            let totalCredits = 0;
+
+            ul.innerHTML = Object.entries(map).map(([cid, info]) => {
+                const match = info.match(/(\d+)학점/);
+                if (match) totalCredits += parseInt(match[1], 10);
+                return '<li>' + info + ' <button class="btn-cancel" onclick="cancelCourse(' + cid + ')">취소</button></li>';
+            }).join('');
+
+            document.getElementById('creditBox').innerText = '현재 신청 학점: ' + totalCredits + ' / 20학점';
         }
 
         loadCourses();
