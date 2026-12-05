@@ -79,28 +79,50 @@ jobs:
 
           import io.lettuce.core.cluster.ClusterClientOptions;
           import io.lettuce.core.cluster.ClusterTopologyRefreshOptions;
-          import org.springframework.boot.autoconfigure.data.redis.LettuceClientConfigurationBuilderCustomizer;
+          import org.springframework.beans.factory.annotation.Value;
           import org.springframework.context.annotation.Bean;
           import org.springframework.context.annotation.Configuration;
+          import org.springframework.context.annotation.Primary;
+          import org.springframework.data.redis.connection.RedisClusterConfiguration;
+          import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
+          import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 
           import java.time.Duration;
+          import java.util.Collections;
 
           @Configuration
           public class RedisConfig {
 
+              @Value("${REDIS_HOST}")
+              private String host;
+
+              @Value("${REDIS_PORT:10000}")
+              private int port;
+
+              @Value("${REDIS_PASSWORD}")
+              private String password;
+
               @Bean
-              public LettuceClientConfigurationBuilderCustomizer lettuceCustomizer() {
+              @Primary
+              public LettuceConnectionFactory redisConnectionFactory() {
+                  RedisClusterConfiguration clusterConfig =
+                          new RedisClusterConfiguration(Collections.singletonList(host + ":" + port));
+                  clusterConfig.setPassword(password);
+
                   ClusterTopologyRefreshOptions topologyRefreshOptions = ClusterTopologyRefreshOptions.builder()
                           .enablePeriodicRefresh(Duration.ofSeconds(30))
                           .enableAllAdaptiveRefreshTriggers()
                           .build();
 
-                  return builder -> builder
+                  LettuceClientConfiguration clientConfig = LettuceClientConfiguration.builder()
                           .clientOptions(ClusterClientOptions.builder()
                                   .topologyRefreshOptions(topologyRefreshOptions)
                                   .build())
                           .useSsl()
-                          .disablePeerVerification();
+                          .disablePeerVerification()
+                          .build();
+
+                  return new LettuceConnectionFactory(clusterConfig, clientConfig);
               }
           }
           EOF
