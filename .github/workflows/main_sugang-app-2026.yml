@@ -27,6 +27,84 @@ jobs:
           find src -type f \( -name "*.java" -o -name "*.yml" -o -name "*.html" \) -exec sed -i '1s/^\xEF\xBB\xBF//' {} +
           sed -i 's/List>/List\x3cMap\x3cString, Object\x3e\x3e/g' src/main/java/kr/ac/skuniv/sugang/controller/SugangController.java
           sed -i 's/List>/List\x3cMap\x3cString, Object\x3e\x3e/g' src/main/java/kr/ac/skuniv/sugang/service/SugangService.java
+
+          python3 - << 'EOF'
+          path = "src/main/resources/application.yml"
+          with open(path, "r", encoding="utf-8") as f:
+              lines = f.readlines()
+
+          out = []
+          in_redis = False
+          redis_indent = 0
+          host_val = None
+          port_val = None
+          inserted = False
+
+          for line in lines:
+              stripped = line.lstrip(" ")
+              indent = len(line) - len(stripped)
+              if stripped.startswith("redis:"):
+                  in_redis = True
+                  redis_indent = indent
+                  out.append(line)
+                  continue
+              if in_redis and stripped and not stripped.startswith("#") and indent <= redis_indent:
+                  if host_val and not inserted:
+                      pad = " " * (redis_indent + 2)
+                      node = f"{host_val}:{port_val}" if port_val else host_val
+                      out.append(f"{pad}cluster:\n{pad}  nodes:\n{pad}    - {node}\n")
+                      inserted = True
+                  in_redis = False
+              if in_redis and indent == redis_indent + 2:
+                  if stripped.startswith("host:"):
+                      host_val = stripped.split(":", 1)[1].strip().strip("'\"")
+                      continue
+                  if stripped.startswith("port:"):
+                      port_val = stripped.split(":", 1)[1].strip().strip("'\"")
+                      continue
+              out.append(line)
+
+          if in_redis and host_val and not inserted:
+              pad = " " * (redis_indent + 2)
+              node = f"{host_val}:{port_val}" if port_val else host_val
+              out.append(f"{pad}cluster:\n{pad}  nodes:\n{pad}    - {node}\n")
+
+          with open(path, "w", encoding="utf-8") as f:
+              f.writelines(out)
+          EOF
+
+          mkdir -p src/main/java/kr/ac/skuniv/sugang/config
+          cat << 'EOF' > src/main/java/kr/ac/skuniv/sugang/config/RedisConfig.java
+          package kr.ac.skuniv.sugang.config;
+
+          import io.lettuce.core.cluster.ClusterClientOptions;
+          import io.lettuce.core.cluster.ClusterTopologyRefreshOptions;
+          import org.springframework.boot.autoconfigure.data.redis.LettuceClientConfigurationBuilderCustomizer;
+          import org.springframework.context.annotation.Bean;
+          import org.springframework.context.annotation.Configuration;
+
+          import java.time.Duration;
+
+          @Configuration
+          public class RedisConfig {
+
+              @Bean
+              public LettuceClientConfigurationBuilderCustomizer lettuceCustomizer() {
+                  ClusterTopologyRefreshOptions topologyRefreshOptions = ClusterTopologyRefreshOptions.builder()
+                          .enablePeriodicRefresh(Duration.ofSeconds(30))
+                          .enableAllAdaptiveRefreshTriggers()
+                          .build();
+
+                  return builder -> builder
+                          .clientOptions(ClusterClientOptions.builder()
+                                  .topologyRefreshOptions(topologyRefreshOptions)
+                                  .build())
+                          .useSsl()
+                          .disablePeerVerification();
+              }
+          }
+          EOF
+
           chmod +x gradlew
           ./gradlew bootJar -x test
 
