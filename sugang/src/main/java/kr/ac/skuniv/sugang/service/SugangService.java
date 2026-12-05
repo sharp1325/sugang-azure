@@ -1,4 +1,4 @@
-﻿package kr.ac.skuniv.sugang.service;
+package kr.ac.skuniv.sugang.service;
 
 import jakarta.annotation.PostConstruct;
 import kr.ac.skuniv.sugang.domain.Course;
