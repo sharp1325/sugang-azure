@@ -25,8 +25,8 @@ jobs:
         working-directory: ./sugang
         run: |
           find src -type f \( -name "*.java" -o -name "*.yml" -o -name "*.html" \) -exec sed -i '1s/^\xEF\xBB\xBF//' {} +
-          sed -i 's/public List>/public List\x3cMap\x3cString, Object\x3e\x3e/g' src/main/java/kr/ac/skuniv/sugang/controller/SugangController.java
-          sed -i 's/public List>/public List\x3cMap\x3cString, Object\x3e\x3e/g' src/main/java/kr/ac/skuniv/sugang/service/SugangService.java
+          sed -i 's/List>/List\x3cMap\x3cString, Object\x3e\x3e/g' src/main/java/kr/ac/skuniv/sugang/controller/SugangController.java
+          sed -i 's/List>/List\x3cMap\x3cString, Object\x3e\x3e/g' src/main/java/kr/ac/skuniv/sugang/service/SugangService.java
           chmod +x gradlew
           ./gradlew bootJar -x test
 
