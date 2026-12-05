@@ -1,4 +1,4 @@
-﻿package kr.ac.skuniv.sugang.controller;
+package kr.ac.skuniv.sugang.controller;
 
 import kr.ac.skuniv.sugang.service.SugangService;
 import lombok.RequiredArgsConstructor;
