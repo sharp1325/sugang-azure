@@ -28,61 +28,16 @@ jobs:
           sed -i 's/List>/List\x3cMap\x3cString, Object\x3e\x3e/g' src/main/java/kr/ac/skuniv/sugang/controller/SugangController.java
           sed -i 's/List>/List\x3cMap\x3cString, Object\x3e\x3e/g' src/main/java/kr/ac/skuniv/sugang/service/SugangService.java
 
-          python3 - << 'EOF'
-          path = "src/main/resources/application.yml"
-          with open(path, "r", encoding="utf-8") as f:
-              lines = f.readlines()
-
-          out = []
-          in_redis = False
-          redis_indent = 0
-          host_val = None
-          port_val = None
-          inserted = False
-
-          for line in lines:
-              stripped = line.lstrip(" ")
-              indent = len(line) - len(stripped)
-              if stripped.startswith("redis:"):
-                  in_redis = True
-                  redis_indent = indent
-                  out.append(line)
-                  continue
-              if in_redis and stripped and not stripped.startswith("#") and indent <= redis_indent:
-                  if host_val and not inserted:
-                      pad = " " * (redis_indent + 2)
-                      node = f"{host_val}:{port_val}" if port_val else host_val
-                      out.append(f"{pad}cluster:\n{pad}  nodes:\n{pad}    - {node}\n")
-                      inserted = True
-                  in_redis = False
-              if in_redis and indent == redis_indent + 2:
-                  if stripped.startswith("host:"):
-                      host_val = stripped.split(":", 1)[1].strip().strip("'\"")
-                      continue
-                  if stripped.startswith("port:"):
-                      port_val = stripped.split(":", 1)[1].strip().strip("'\"")
-                      continue
-              out.append(line)
-
-          if in_redis and host_val and not inserted:
-              pad = " " * (redis_indent + 2)
-              node = f"{host_val}:{port_val}" if port_val else host_val
-              out.append(f"{pad}cluster:\n{pad}  nodes:\n{pad}    - {node}\n")
-
-          with open(path, "w", encoding="utf-8") as f:
-              f.writelines(out)
-          EOF
-
           mkdir -p src/main/java/kr/ac/skuniv/sugang/config
           cat << 'EOF' > src/main/java/kr/ac/skuniv/sugang/config/RedisConfig.java
           package kr.ac.skuniv.sugang.config;
 
           import io.lettuce.core.cluster.ClusterClientOptions;
           import io.lettuce.core.cluster.ClusterTopologyRefreshOptions;
-          import org.springframework.beans.factory.annotation.Value;
           import org.springframework.context.annotation.Bean;
           import org.springframework.context.annotation.Configuration;
           import org.springframework.context.annotation.Primary;
+          import org.springframework.core.env.Environment;
           import org.springframework.data.redis.connection.RedisClusterConfiguration;
           import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
           import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
@@ -93,36 +48,39 @@ jobs:
           @Configuration
           public class RedisConfig {
 
-              @Value("${REDIS_HOST}")
-              private String host;
-
-              @Value("${REDIS_PORT:10000}")
-              private int port;
-
-              @Value("${REDIS_PASSWORD}")
-              private String password;
-
               @Bean
               @Primary
-              public LettuceConnectionFactory redisConnectionFactory() {
+              public LettuceConnectionFactory redisConnectionFactory(Environment env) {
+                  String host = env.getProperty("spring.data.redis.host",
+                          env.getProperty("REDIS_HOST", "localhost"));
+                  int port = Integer.parseInt(env.getProperty("spring.data.redis.port",
+                          env.getProperty("REDIS_PORT", "10000")));
+                  String password = env.getProperty("spring.data.redis.password",
+                          env.getProperty("REDIS_PASSWORD", ""));
+                  boolean useSsl = Boolean.parseBoolean(
+                          env.getProperty("spring.data.redis.ssl.enabled", "true"));
+
                   RedisClusterConfiguration clusterConfig =
                           new RedisClusterConfiguration(Collections.singletonList(host + ":" + port));
-                  clusterConfig.setPassword(password);
+                  if (password != null && !password.isEmpty()) {
+                      clusterConfig.setPassword(password);
+                  }
 
                   ClusterTopologyRefreshOptions topologyRefreshOptions = ClusterTopologyRefreshOptions.builder()
                           .enablePeriodicRefresh(Duration.ofSeconds(30))
                           .enableAllAdaptiveRefreshTriggers()
                           .build();
 
-                  LettuceClientConfiguration clientConfig = LettuceClientConfiguration.builder()
+                  LettuceClientConfiguration.LettuceClientConfigurationBuilder builder = LettuceClientConfiguration.builder()
                           .clientOptions(ClusterClientOptions.builder()
                                   .topologyRefreshOptions(topologyRefreshOptions)
-                                  .build())
-                          .useSsl()
-                          .disablePeerVerification()
-                          .build();
+                                  .build());
 
-                  return new LettuceConnectionFactory(clusterConfig, clientConfig);
+                  if (useSsl) {
+                      builder.useSsl().disablePeerVerification();
+                  }
+
+                  return new LettuceConnectionFactory(clusterConfig, builder.build());
               }
           }
           EOF
