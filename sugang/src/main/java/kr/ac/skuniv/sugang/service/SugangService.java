@@ -91,30 +91,38 @@ public class SugangService {
     }
 
     public String apply(String studentId, Long courseId) {
-        Course course = courseRepository.findById(courseId).orElseThrow();
-        String info = course.getName() + " (" + course.getTimeSlot() + ")";
-        List<String> keys = Arrays.asList(
-                "{sugang}:course:" + courseId + ":students",
-                "{sugang}:course:" + courseId + ":stock",
-                "{sugang}:student:" + studentId + ":timeslots",
-                "{sugang}:student:" + studentId + ":timetable"
-        );
-        Long res = redisTemplate.execute(new DefaultRedisScript<>(APPLY_LUA, Long.class),
-                keys, studentId, course.getTimeSlot(), String.valueOf(courseId), info);
+        try {
+            Course course = courseRepository.findById(courseId).orElseThrow();
+            String info = course.getName() + " (" + course.getTimeSlot() + ")";
+            List<String> keys = Arrays.asList(
+                    "{sugang}:course:" + courseId + ":students",
+                    "{sugang}:course:" + courseId + ":stock",
+                    "{sugang}:student:" + studentId + ":timeslots",
+                    "{sugang}:student:" + studentId + ":timetable"
+            );
+            Long res = redisTemplate.execute(new DefaultRedisScript<>(APPLY_LUA, Long.class),
+                    keys, studentId, course.getTimeSlot(), String.valueOf(courseId), info);
 
-        if (res != null && res == 1L) {
-            enrollmentRepository.save(Enrollment.builder()
-                    .studentId(studentId).courseId(courseId).courseName(course.getName())
-                    .timeSlot(course.getTimeSlot()).appliedAt(LocalDateTime.now()).build());
-            return "SUCCESS";
+            if (res != null && res == 1L) {
+                enrollmentRepository.save(Enrollment.builder()
+                        .studentId(studentId).courseId(courseId).courseName(course.getName())
+                        .timeSlot(course.getTimeSlot()).appliedAt(LocalDateTime.now()).build());
+                return "SUCCESS";
+            }
+            if (res == null) return "ERROR_NULL";
+            return switch (res.intValue()) {
+                case 0 -> "FULL";
+                case -1 -> "ALREADY_APPLIED";
+                case -2 -> "TIME_CONFLICT";
+                default -> "ERROR_" + res;
+            };
+        } catch (Exception e) {
+            Throwable root = e;
+            while (root.getCause() != null) {
+                root = root.getCause();
+            }
+            return "ERR: " + root.getClass().getSimpleName() + " - " + root.getMessage();
         }
-        if (res == null) return "ERROR";
-        return switch (res.intValue()) {
-            case 0 -> "FULL";
-            case -1 -> "ALREADY_APPLIED";
-            case -2 -> "TIME_CONFLICT";
-            default -> "ERROR";
-        };
     }
 
     public void cancel(String studentId, Long courseId) {
