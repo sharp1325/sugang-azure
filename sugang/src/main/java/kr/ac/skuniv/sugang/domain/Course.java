@@ -1,4 +1,4 @@
-﻿package kr.ac.skuniv.sugang.domain;
+package kr.ac.skuniv.sugang.domain;
 
 import jakarta.persistence.*;
 import lombok.*;
@@ -15,4 +15,5 @@ public class Course {
     private String professor;
     private String timeSlot;
     private int maxCapacity;
+    private int credit;
 }
