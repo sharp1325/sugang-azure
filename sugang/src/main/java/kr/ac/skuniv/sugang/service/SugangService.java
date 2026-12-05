@@ -10,6 +10,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -37,8 +38,30 @@ public class SugangService {
             "return 1";
 
     @PostConstruct
+    @Transactional
     public void initSampleCourses() {
-        if (courseRepository.count() == 0) {
+        List<Course> existing = courseRepository.findAll();
+        boolean hasOldCourses = existing.stream()
+                .anyMatch(c -> c.getCode() != null && c.getCode().startsWith("CS"));
+
+        if (hasOldCourses) {
+            for (Course old : existing) {
+                Set<String> students = redisTemplate.opsForSet().members("{sugang}:course:" + old.getId() + ":students");
+                if (students != null) {
+                    for (String s : students) {
+                        redisTemplate.delete("{sugang}:student:" + s + ":timeslots");
+                        redisTemplate.delete("{sugang}:student:" + s + ":timetable");
+                    }
+                }
+                redisTemplate.delete("{sugang}:course:" + old.getId() + ":students");
+                redisTemplate.delete("{sugang}:course:" + old.getId() + ":stock");
+            }
+            enrollmentRepository.deleteAll();
+            courseRepository.deleteAll();
+            existing = List.of();
+        }
+
+        if (existing.isEmpty()) {
             List<Course> samples = List.of(
                     Course.builder().code("CE3001").name("운영체제").professor("김교수").timeSlot("월1,2").maxCapacity(30).build(),
                     Course.builder().code("CE3002").name("클라우드컴퓨팅").professor("이교수").timeSlot("월21,22").maxCapacity(25).build(),
@@ -47,6 +70,7 @@ public class SugangService {
             );
             courseRepository.saveAll(samples);
         }
+
         for (Course c : courseRepository.findAll()) {
             redisTemplate.opsForValue().setIfAbsent("{sugang}:course:" + c.getId() + ":stock", String.valueOf(c.getMaxCapacity()));
         }
@@ -125,6 +149,7 @@ public class SugangService {
         }
     }
 
+    @Transactional
     public void cancel(String studentId, Long courseId) {
         Course course = courseRepository.findById(courseId).orElseThrow();
         Long removed = redisTemplate.opsForSet().remove("{sugang}:course:" + courseId + ":students", studentId);
@@ -140,6 +165,7 @@ public class SugangService {
         return redisTemplate.opsForHash().entries("{sugang}:student:" + studentId + ":timetable");
     }
 
+    @Transactional
     public void resetCourseStock(Long courseId, int capacity) {
         Set<String> students = redisTemplate.opsForSet().members("{sugang}:course:" + courseId + ":students");
         if (students != null) {
